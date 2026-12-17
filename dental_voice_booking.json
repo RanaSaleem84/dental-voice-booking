@@ -1,0 +1,501 @@
+{
+  "name": "Dental voice booking",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "check-availability",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "8996fa17-a393-46be-91d9-ba563f304d4e",
+      "name": "Check availability webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const TZ = 'Europe/London';            // clinic time zone\nconst OPEN = 9, CLOSE = 17;            // opening hours, 24h clock\nconst DAYS = [1,2,3,4,5];              // 1 = Monday\nconst SERVICES = { checkup: 30, cleaning: 30, consultation: 30, filling: 60 }; // minutes\nconst body = $input.first().json.body || {};\nconst a = body.args || body;\nconst service = String(a.service || '').toLowerCase().trim();\nconst mins = SERVICES[service];\nconst day = DateTime.fromISO(String(a.date || ''), { zone: TZ });\nlet error = null;\nif (!mins) error = 'Unknown service. Offer: ' + Object.keys(SERVICES).join(', ');\nelse if (!day.isValid) error = 'Date must be YYYY-MM-DD';\nelse if (day.endOf('day') < DateTime.now()) error = 'That date is in the past';\nelse if (!DAYS.includes(day.weekday)) error = 'The clinic is closed that day';\nif (error) return [{ json: { valid: false, error } }];\nreturn [{ json: { valid: true, mins, tz: TZ,\n  from: day.set({ hour: OPEN }).toISO(), to: day.set({ hour: CLOSE }).toISO() } }];"
+      },
+      "id": "2dfd18dc-d7f0-4b38-a340-48639889656f",
+      "name": "Prepare check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "Check input OK",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7b712e68-4722-4213-92e5-6769a773cd35",
+      "name": "Check input OK",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        448,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "YOUR_CALENDAR_ID",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $json.from }}",
+        "timeMax": "={{ $json.to }}",
+        "options": {}
+      },
+      "id": "162ab3e6-da69-4e9b-927d-263d6f8e7852",
+      "name": "Get day events",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        656,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $('Prepare check').first().json;\nconst busy = $input.all().map(i => i.json)\n  .filter(e => e.start && e.status !== 'cancelled' && e.transparency !== 'transparent')\n  .map(e => ({\n    s: DateTime.fromISO(e.start.dateTime || e.start.date, { zone: q.tz }),\n    e: DateTime.fromISO(e.end.dateTime || e.end.date, { zone: q.tz }),\n  }));\nconst free = (s, e) => !busy.some(b => s < b.e && e > b.s);\nconst close = DateTime.fromISO(q.to, { zone: q.tz });\nconst slots = [];\nfor (let s = DateTime.fromISO(q.from, { zone: q.tz }); s.plus({ minutes: q.mins }) <= close; s = s.plus({ minutes: 30 })) {\n  if (s > DateTime.now() && free(s, s.plus({ minutes: q.mins }))) slots.push(s.toFormat('HH:mm'));\n}\nreturn [{ json: { available_slots: slots,\n  message: slots.length ? 'Offer two of these times' : 'No free times. Ask for another day' } }];"
+      },
+      "id": "7e320580-f46a-4b61-95ef-029e1f0bab8f",
+      "name": "Find free slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "aa6a2f97-d308-4a48-b406-2076537ba80d",
+      "name": "Return slots",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1104,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "ae301cdc-bd3a-4d09-9895-ea67fd100fd2",
+      "name": "Return check error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        656,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "book-appointment",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "aef2d199-199e-4a87-acd9-0ccc3d523dbd",
+      "name": "Book appointment webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const TZ = 'Europe/London';            // clinic time zone\nconst OPEN = 9, CLOSE = 17;            // opening hours, 24h clock\nconst DAYS = [1,2,3,4,5];              // 1 = Monday\nconst SERVICES = { checkup: 30, cleaning: 30, consultation: 30, filling: 60 }; // minutes\nconst body = $input.first().json.body || {};\nconst a = body.args || body;\nconst service = String(a.service || '').toLowerCase().trim();\nconst mins = SERVICES[service];\nconst start = DateTime.fromISO(String(a.date || '') + 'T' + String(a.time || ''), { zone: TZ });\nconst name = String(a.name || '').trim(), phone = String(a.phone || '').trim();\nlet error = null;\nif (!mins) error = 'Unknown service';\nelse if (!name || !phone) error = 'Name and phone are required';\nelse if (!start.isValid) error = 'Need date YYYY-MM-DD and time HH:mm';\nelse if (start < DateTime.now()) error = 'That time is in the past';\nelse if (!DAYS.includes(start.weekday) || start < start.set({ hour: OPEN, minute: 0 }) ||\n         start.plus({ minutes: mins }) > start.set({ hour: CLOSE, minute: 0 })) error = 'Outside opening hours';\nif (error) return [{ json: { valid: false, booked: false, error } }];\nreturn [{ json: { valid: true, name, phone, service, tz: TZ,\n  from: start.toISO(), to: start.plus({ minutes: mins }).toISO() } }];"
+      },
+      "id": "2ac32211-4349-4fcd-a087-9320afa9780b",
+      "name": "Prepare booking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "Booking input OK",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ce68a86a-8d1a-4f30-a02e-c62ed698ec52",
+      "name": "Booking input OK",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        448,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "calendar": {
+          "__rl": true,
+          "value": "YOUR_CALENDAR_ID",
+          "mode": "id"
+        },
+        "returnAll": true,
+        "timeMin": "={{ $json.from }}",
+        "timeMax": "={{ $json.to }}",
+        "options": {}
+      },
+      "id": "3c596f50-a1c3-48fc-ae1e-786d6b7b0330",
+      "name": "Get slot events",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        656,
+        368
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $('Prepare booking').first().json;\nconst busy = $input.all().map(i => i.json)\n  .filter(e => e.start && e.status !== 'cancelled' && e.transparency !== 'transparent')\n  .map(e => ({\n    s: DateTime.fromISO(e.start.dateTime || e.start.date, { zone: q.tz }),\n    e: DateTime.fromISO(e.end.dateTime || e.end.date, { zone: q.tz }),\n  }));\nconst free = (s, e) => !busy.some(b => s < b.e && e > b.s);\nconst ok = free(DateTime.fromISO(q.from, { zone: q.tz }), DateTime.fromISO(q.to, { zone: q.tz }));\nreturn [{ json: { ...q, free: ok } }];"
+      },
+      "id": "59b808eb-e151-4c61-8a19-1ccd75bdce42",
+      "name": "Re-check slot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "Slot still free",
+              "leftValue": "={{ $json.free }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20faae6b-0292-4690-8822-9bfdb3e420a6",
+      "name": "Slot still free",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1104,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "calendar": {
+          "__rl": true,
+          "value": "YOUR_CALENDAR_ID",
+          "mode": "id"
+        },
+        "start": "={{ $json.from }}",
+        "end": "={{ $json.to }}",
+        "additionalFields": {
+          "description": "=Phone: {{ $json.phone }} (booked by voice agent)",
+          "summary": "={{ $json.service }} - {{ $json.name }}"
+        }
+      },
+      "id": "f92673b0-b515-4e17-9179-7af07af52832",
+      "name": "Create appointment",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.3,
+      "position": [
+        1328,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ booked: true }) }}",
+        "options": {}
+      },
+      "id": "09918302-c6e1-4883-bf32-eb9ab5a4eda9",
+      "name": "Confirm booking",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1536,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ booked: false, error: \"That time was just taken. Check availability again.\" }) }}",
+        "options": {}
+      },
+      "id": "461008b3-3b06-40ce-9bd8-e2df51cc834b",
+      "name": "Slot taken",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1328,
+        448
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "a2d797fa-7d2b-40d6-bdb2-c48c9ceb9096",
+      "name": "Return booking error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        656,
+        544
+      ]
+    }
+  ],
+  "connections": {
+    "Check availability webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare check": {
+      "main": [
+        [
+          {
+            "node": "Check input OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check input OK": {
+      "main": [
+        [
+          {
+            "node": "Get day events",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return check error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get day events": {
+      "main": [
+        [
+          {
+            "node": "Find free slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find free slots": {
+      "main": [
+        [
+          {
+            "node": "Return slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Book appointment webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare booking": {
+      "main": [
+        [
+          {
+            "node": "Booking input OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking input OK": {
+      "main": [
+        [
+          {
+            "node": "Get slot events",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return booking error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get slot events": {
+      "main": [
+        [
+          {
+            "node": "Re-check slot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Re-check slot": {
+      "main": [
+        [
+          {
+            "node": "Slot still free",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot still free": {
+      "main": [
+        [
+          {
+            "node": "Create appointment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slot taken",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create appointment": {
+      "main": [
+        [
+          {
+            "node": "Confirm booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "nodeGroups": [],
+  "tags": [],
+  "pinData": {}
+}
