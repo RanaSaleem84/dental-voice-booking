@@ -2,7 +2,15 @@
 
 A voice agent that checks availability and books dental appointments by phone conversation. Built with Retell AI, n8n and Google Calendar. This is a portfolio project.
 
-**Demo video:** PASTE_VIDEO_LINK_HERE
+**Demo video:** 
+
+https://github.com/user-attachments/assets/4004c1f3-ed83-4061-b880-9842c626f973
+
+
+
+
+
+
 
 ## How it works
 
